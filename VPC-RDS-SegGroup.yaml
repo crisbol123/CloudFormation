@@ -1,0 +1,370 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Resources:
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      CidrBlock: 10.0.0.0/16
+  ContainerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: ContainerSecurityGroup
+      GroupDescription: Security group for NGINX container
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 8080
+          ToPort: 8080
+          CidrIp: 0.0.0.0/0
+        - IpProtocol: tcp
+          FromPort: '3306'
+          ToPort: '3306'
+          CidrIp: 0.0.0.0/0  # Adjust as needed
+  #IGW
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags:
+        - Key: Name
+          Value: ActualInternetGateway
+  AttachInternetGateway:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      InternetGatewayId: !Ref InternetGateway
+      VpcId: !Ref VPC
+  # NAT Gateway para las subredes privadas
+  NATGatewayRDS:
+    Type: 'AWS::EC2::NatGateway'
+    Properties:
+      SubnetId: !Ref PublicSubnetRDS
+      AllocationId: !GetAtt EIP2.AllocationId
+  EIP2:
+    Type: 'AWS::EC2::EIP'
+    Properties:
+      Domain: VPC
+  PrivateSubnetRDS:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.4.0/24
+      AvailabilityZone: !Select [0, !GetAZs 'us-east-1']
+      Tags:
+        - Key: Name
+          Value: private-subnet-rds
+  PrivateRouteRDS:
+    Type: 'AWS::EC2::Route'
+    Properties:
+      RouteTableId: !Ref PrivateRouteTableRDS
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NATGatewayRDS
+  PrivateRouteTableRDS:
+    Type: 'AWS::EC2::RouteTable'
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: PrivateRouteTableRDS
+  SubnetRouteTableAssociationRDS2:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PrivateRouteTableRDS
+      SubnetId: !Ref PrivateSubnetRDS
+  # VPC Endpoint para Secrets Manager
+  PublicSubnetRDS:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: "10.0.3.0/24"
+      MapPublicIpOnLaunch: true
+      AvailabilityZone: !Select [0, !GetAZs 'us-east-1']
+      Tags:
+        - Key: Name
+          Value: public-subnet-rds
+  PublicSubnetRDSRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref PublicSubnetRDS
+  PublicSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: "10.0.2.0/24"
+      MapPublicIpOnLaunch: true
+      AvailabilityZone: !Select [1, !GetAZs 'us-east-1']
+      Tags:
+        - Key: Name
+          Value: public-subnet-2
+  
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      Tags:
+        - Key: Name
+          Value: PublicRouteTable
+      VpcId: !Ref VPC
+  PublicEC2Route:
+    DependsOn: InternetGateway
+    Type: AWS::EC2::Route
+    Properties:
+      GatewayId: !Ref InternetGateway
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+  PublicSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref PublicSubnet
+  
+  # NAT Gateway para las subredes privadas
+  NATGatewayAz1:
+    Type: 'AWS::EC2::NatGateway'
+    Properties:
+      SubnetId: !Ref PublicSubnet
+      AllocationId: !GetAtt EIP.AllocationId
+  EIP:
+    Type: 'AWS::EC2::EIP'
+    Properties:
+      Domain: VPC
+  DBSubnetGroupRDS:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription:  DB subnet group rds
+      SubnetIds:
+        - !Ref PublicSubnet
+        - !Ref PublicSubnetRDS
+  PrivateSubnet:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.0.1.0/24
+      AvailabilityZone: !Select [1, !GetAZs 'us-east-1']
+      Tags:
+        - Key: Name
+          Value: private-subnet
+  PrivateRoute1:
+    Type: 'AWS::EC2::Route'
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref NATGatewayAz1
+  PrivateRouteTable:
+    Type: 'AWS::EC2::RouteTable'
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: PrivateRouteTable
+  SubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      RouteTableId: !Ref PrivateRouteTable
+      SubnetId: !Ref PrivateSubnet
+  VPCEndpointForSecretsManager:
+    Type: 'AWS::EC2::VPCEndpoint'
+    Properties:
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.secretsmanager'
+      VpcId: !Ref VPC
+      VpcEndpointType: Interface
+      SubnetIds:
+        - !Ref PublicSubnetRDS
+      SecurityGroupIds:
+        - !Ref ContainerSecurityGroup
+
+  RdsCluster:
+    Type: 'AWS::RDS::DBCluster'
+    DependsOn: MyCodeBuildProject
+    Properties:
+      Engine: aurora-mysql
+      DBClusterIdentifier: aurora-cluster
+      DBSubnetGroupName: !Ref DBSubnetGroupRDS
+      MasterUsername: 'root'
+      ManageMasterUserPassword: true
+      Port: '3306'
+      StorageEncrypted: false
+      BackupRetentionPeriod: 1
+      DeletionProtection: false
+      VpcSecurityGroupIds:
+        - !GetAtt ContainerSecurityGroup.GroupId
+  RdsClusterInstance1:
+    Type: 'AWS::RDS::DBInstance'
+    Properties:
+      Engine: aurora-mysql
+      DBSubnetGroupName: !Ref DBSubnetGroupRDS
+      DBClusterIdentifier: !Ref RdsCluster
+      DBInstanceIdentifier: aurora-clusterInstance1
+      PubliclyAccessible: true
+      DBInstanceClass: db.t3.medium
+  # Custom Lambda para crear usuario y base de datos
+  # Bucket S3 para almacenar artefactos de CodeBuild
+  S3Lambda:
+    Type: AWS::S3::Bucket
+
+  # Rol de ejecución para CodeBuild
+  CodeBuildServiceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codebuild.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CodeBuildPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:PutObject
+                  - s3:GetObject
+                  - s3:GetObjectVersion
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub arn:aws:s3:::${S3Lambda}/*
+              - Effect: Allow
+                Action:
+                  - codebuild:BatchGetBuilds
+                  - codebuild:StartBuild
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: "*"
+
+  # Proyecto CodeBuild para empaquetar el código de Lambda
+  MyCodeBuildProject:
+    Type: AWS::CodeBuild::Project
+    Properties: 
+      Name: MyLambdaCodeBuild
+      Source: 
+        Type: GITHUB
+        Location: "https://github.com/crisbol123/db-init.git"
+        BuildSpec: |
+            version: 0.2
+            phases:
+              install:
+                runtime-versions:
+                  nodejs: 18
+                commands:
+                  - npm install
+              build:
+                commands:
+                  - zip -r lambda-package.zip .
+            artifacts:
+              files:
+                - lambda-package.zip
+      Environment: 
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: "aws/codebuild/standard:7.0"
+        Type: LINUX_CONTAINER
+        EnvironmentVariables: 
+          - Name: S3_BUCKET
+            Value: !Ref S3Lambda
+      Artifacts: 
+        Type: S3
+        Location: !Ref S3Lambda
+        Path: "lambda-builds"
+      ServiceRole: !GetAtt CodeBuildServiceRole.Arn
+      TimeoutInMinutes: 30
+  # Start CodeBuild Custom Resource
+  StartBuildFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Code:
+        ZipFile: |
+          import boto3
+          import cfnresponse
+          import time
+
+          def lambda_handler(event, context):
+              codebuild = boto3.client('codebuild')
+              project_name = event['ResourceProperties']['ProjectName']
+              try:
+                  # Start the build process
+                  response = codebuild.start_build(projectName=project_name)
+                  build_id = response['build']['id']
+
+                  # Wait for the build to complete
+                  while True:
+                      build_status = codebuild.batch_get_builds(ids=[build_id])
+                      status = build_status['builds'][0]['buildStatus']
+                      if status in ['SUCCEEDED', 'FAILED', 'FAULT', 'TIMED_OUT', 'STOPPED']:
+                          break
+                      time.sleep(15)
+                  # Store the image URI in SSM if the build succeeded
+                  if status == 'SUCCEEDED':
+                      cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, "CustomResourcePhysicalID")
+                  else:
+                      cfnresponse.send(event, context, cfnresponse.FAILED, {}, "CustomResourcePhysicalID")
+              except Exception as e:
+                  cfnresponse.send(event, context, cfnresponse.FAILED, {}, "CustomResourcePhysicalID")
+
+      Handler: index.lambda_handler
+      Runtime: python3.9
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Timeout: 900
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: LambdaCodeBuildPolicy
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - codebuild:StartBuild
+                  - codebuild:BatchGetBuilds
+                  - 'logs:CreateLogGroup'
+                  - 'logs:CreateLogStream'
+                  - 'logs:PutLogEvents'
+                Resource: "*"
+  # Custom Resource to Trigger Lambda and Start CodeBuild
+  CustomResource:
+    Type: Custom::StartBuild
+    Properties:
+      ServiceTimeout: 300
+      ServiceToken: !GetAtt StartBuildFunction.Arn
+      ProjectName: !Ref MyCodeBuildProject
+Outputs:
+  SubnetID:
+    Description: 'ID de la PrivateSubnet'
+    Value: !Ref PrivateSubnet
+    Export:
+      Name: 'subnetID'
+  PublicSubnetID:
+    Description: 'ID de la PublicSubnet'
+    Value: !Ref PublicSubnet
+    Export:
+      Name: 'publicSubnetID'
+  RDSClusterAddress:
+    Description: 'URL de la base de datos'
+    Value: !GetAtt RdsCluster.Endpoint.Address
+    Export:
+      Name: 'RDSClusterAddress'
+  ContainerSecurityGroupId: 
+    Description: 'ContainerSecurityGroupId'
+    Value: !GetAtt ContainerSecurityGroup.GroupId
+    Export:
+      Name: 'ContainerSecurityGroupId'
+  S3Lambda: 
+    Description: 'S3Lambda'
+    Value: !Ref S3Lambda
+    Export:
+      Name: 'S3Lambda'
+  DBArnMaster:
+    Description: 'DBArnMaster'
+    Value: !GetAtt RdsCluster.MasterUserSecret.SecretArn
+    Export:
+      Name: 'DBArnMaster'
