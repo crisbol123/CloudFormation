@@ -348,6 +348,11 @@ Outputs:
     Value: !Ref PublicSubnet
     Export:
       Name: 'publicSubnetID'
+  PublicSubnetRDSID:
+    Description: 'ID de la PublicSubnetRDS'
+    Value: !Ref PublicSubnetRDS
+    Export:
+      Name: 'publicSubnetIDRDS'
   RDSClusterAddress:
     Description: 'URL de la base de datos'
     Value: !GetAtt RdsCluster.Endpoint.Address
@@ -368,3 +373,8 @@ Outputs:
     Value: !GetAtt RdsCluster.MasterUserSecret.SecretArn
     Export:
       Name: 'DBArnMaster'
+  vpcID:
+    Description: 'ID de la VPC'
+    Value: !Ref VPC
+    Export:
+      Name: 'vpcID'

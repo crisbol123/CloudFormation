@@ -1,0 +1,218 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Resources:
+  ECRRepository:
+    Type: AWS::ECR::Repository
+    Properties: 
+      RepositoryName: people
+  CodeBuildRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: codebuild.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CodeBuildAccessPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - ecr:GetAuthorizationToken
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:CompleteLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:InitiateLayerUpload
+                  - ecr:PutImage
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: "*"
+
+  CodeBuildProject:
+    Type: AWS::CodeBuild::Project
+    Properties:
+      Name: SpringBootAppBuild
+      Source:
+        Type: GITHUB
+        Location: https://github.com/crisbol123/person.git
+        BuildSpec: |
+            version: 0.2
+            phases:
+              install:
+                commands:
+                  - echo Installing Maven...
+                  - apt-get update && apt-get install -y maven
+              pre_build:
+                commands:
+                  - echo Logging in to Amazon ECR...
+                  - aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin ${REPOSITORY_URI}
+              build:
+                commands:
+                  - echo Build started on `date`
+                  - echo Building the Docker image...
+                  - mvn clean package
+                  - ls
+                  - docker build -t people .
+                  - docker tag people:latest ${REPOSITORY_URI}:latest
+              post_build:
+                commands:
+                  - echo Build completed on `date`
+                  - echo Pushing the Docker image...
+                  - docker push ${REPOSITORY_URI}:latest
+      Environment:
+        ComputeType: BUILD_GENERAL1_SMALL
+        Image: aws/codebuild/standard:7.0
+        Type: LINUX_CONTAINER
+        PrivilegedMode: true
+        EnvironmentVariables:
+          - Name: REPOSITORY_URI
+            Value: !Sub "${ECRRepository.RepositoryUri}"
+      ServiceRole: !GetAtt CodeBuildRole.Arn
+      Artifacts:
+        Type: NO_ARTIFACTS
+      Cache:
+        Type: NO_CACHE
+      TimeoutInMinutes: 60
+  
+  
+  # Start CodeBuild Custom Resource
+  StartBuildFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Code:
+        ZipFile: |
+          import boto3
+          import cfnresponse
+          import time
+
+          def lambda_handler(event, context):
+              codebuild = boto3.client('codebuild')
+              ssm = boto3.client('ssm')
+
+              project_name = event['ResourceProperties']['ProjectName']
+              repo_uri = event['ResourceProperties']['RepositoryUri']
+              try:
+                  # Start the build process
+                  response = codebuild.start_build(projectName=project_name)
+                  build_id = response['build']['id']
+
+                  # Wait for the build to complete
+                  while True:
+                      build_status = codebuild.batch_get_builds(ids=[build_id])
+                      status = build_status['builds'][0]['buildStatus']
+                      if status in ['SUCCEEDED', 'FAILED', 'FAULT', 'TIMED_OUT', 'STOPPED']:
+                          break
+                      time.sleep(15)
+
+                  # Store the image URI in SSM if the build succeeded
+                  if status == 'SUCCEEDED':
+                      image_tag = build_status['builds'][0]['resolvedSourceVersion'][:7]
+                      image_uri = f"{repo_uri}:latest"
+                      ssm.put_parameter(
+                          Name='/ecs/people/image',
+                          Value=image_uri,
+                          Type='String',
+                          Overwrite=True
+                      )
+                      cfnresponse.send(event, context, cfnresponse.SUCCESS, {}, "CustomResourcePhysicalID")
+                  else:
+                      cfnresponse.send(event, context, cfnresponse.FAILED, {}, "CustomResourcePhysicalID")
+              except Exception as e:
+                  cfnresponse.send(event, context, cfnresponse.FAILED, {}, "CustomResourcePhysicalID")
+
+      Handler: index.lambda_handler
+      Runtime: python3.9
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Timeout: 900
+  
+  # Custom Resource to Trigger Lambda and Start CodeBuild
+  CustomResource:
+    Type: Custom::StartBuild
+    Properties:
+      ServiceTimeout: 300
+      ServiceToken: !GetAtt StartBuildFunction.Arn
+      ProjectName: !Ref CodeBuildProject
+      RepositoryUri: !Sub "${ECRRepository.RepositoryUri}"
+  
+  # Secret para el usuario 'secretary'
+  UserSecret:
+    Type: 'AWS::SecretsManager::Secret'
+    Properties:
+      Name: 'prod/secrets/database-secrets'
+      Description: 'Credenciales para el usuario secretary en la base de datos'
+      GenerateSecretString:
+        SecretStringTemplate: '{"username": "secretary"}'
+        GenerateStringKey: 'password'
+        PasswordLength: 16
+        ExcludeCharacters: '"@/\\`'
+  
+  # Función Lambda
+  RDSCustomLambda:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: RDSCustomLambda
+      Handler: index.handler
+      Runtime: nodejs18.x
+      Role: !GetAtt LambdaExecutionRole.Arn
+      Timeout: 300
+      VpcConfig:
+        SecurityGroupIds:
+          - !ImportValue ContainerSecurityGroupId
+        SubnetIds:
+          - !ImportValue subnetID
+      Code:
+        S3Bucket: !ImportValue S3Lambda
+        S3Key: "lambda-builds/MyLambdaCodeBuild/lambda-package.zip"
+      Environment:
+        Variables:
+          USER_SECRET_ARN: !Ref UserSecret
+          RDS_SECRET_ARN: !ImportValue DBArnMaster
+          DATABASE_URL: !ImportValue RDSClusterAddress
+# Rol de ejecución para Lambda
+  LambdaExecutionRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: LambdaPolicy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - codebuild:StartBuild
+                  - codebuild:BatchGetBuilds
+                  - logs:CreateLogGroup
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                  - s3:GetObject
+                  - ssm:PutParameter
+                  - 'secretsmanager:GetSecretValue'
+                  - 'rds-data:ExecuteStatement'
+                  - 'ec2:DescribeNetworkInterfaces'
+                  - 'ec2:CreateNetworkInterface'
+                  - 'ec2:DeleteNetworkInterface'
+                  - 'ec2:DescribeInstances'
+                  - 'ec2:AttachNetworkInterface'
+                Resource: "*"
+  # Trigger Lambda después de la creación del rdsclúster
+  CustomResourceInitializeDB:
+    Type: 'Custom::InvokeLambda'
+    Properties:
+      ServiceTimeout: 300
+      ServiceToken: !GetAtt RDSCustomLambda.Arn
+      DATABASE_URL: !ImportValue RDSClusterAddress
+      USER_SECRET_ARN: !Ref UserSecret
+      RDS_SECRET_ARN: !ImportValue DBArnMaster

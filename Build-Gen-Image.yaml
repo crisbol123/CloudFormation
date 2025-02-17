@@ -150,7 +150,7 @@ Resources:
         SecretStringTemplate: '{"username": "secretary"}'
         GenerateStringKey: 'password'
         PasswordLength: 16
-        ExcludeCharacters: '"@/\\`'
+        ExcludeCharacters: '"@/\\`'''
   
   # Función Lambda
   RDSCustomLambda:
@@ -207,6 +207,45 @@ Resources:
                   - 'ec2:DescribeInstances'
                   - 'ec2:AttachNetworkInterface'
                 Resource: "*"
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: deployment-example-lb
+      Scheme: internet-facing
+      Type: application
+      IpAddressType: ipv4
+      SecurityGroups:
+        - !ImportValue ContainerSecurityGroupId
+      Subnets:
+        - !ImportValue publicSubnetID
+        - !ImportValue publicSubnetIDRDS
+
+  LoadBalancerListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    DependsOn:
+      - TargetGroup
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Protocol: HTTP
+      Port: 8080
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !ImportValue vpcID
+      Protocol: HTTP
+      Port: 8080
+      TargetType: ip
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /actuator/health # Aseg?rate de que tu API tenga este endpoint
+      HealthCheckIntervalSeconds: 120
+      HealthCheckTimeoutSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+
   # Trigger Lambda después de la creación del rdsclúster
   CustomResourceInitializeDB:
     Type: 'Custom::InvokeLambda'
@@ -216,3 +255,15 @@ Resources:
       DATABASE_URL: !ImportValue RDSClusterAddress
       USER_SECRET_ARN: !Ref UserSecret
       RDS_SECRET_ARN: !ImportValue DBArnMaster
+
+Outputs:
+  LoadBalancerDNS:
+    Description: DNS del balanceador de carga
+    Value: !GetAtt LoadBalancer.DNSName
+    Export:
+      Name: LoadBalancerDNS
+  TargetGroup:
+    Description: Target Group
+    Value: !Ref TargetGroup
+    Export:
+      Name: TargetGroup

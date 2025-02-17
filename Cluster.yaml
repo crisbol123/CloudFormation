@@ -22,100 +22,65 @@ Resources:
         - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
   # Rol IAM
   IAMRole:
-    Type: 'AWS::IAM::Role'
+    Type: AWS::IAM::Role
     Properties:
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:
           - Effect: Allow
             Principal:
-              Service: 'ec2.amazonaws.com'
-            Action: 'sts:AssumeRole'
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
       Policies:
-        - PolicyName: 'AccessPolicy'
+        - PolicyName: AccessPolicy
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
                 Action:
-                  - 's3:*'
-                  - 'ec2:*'
-                  - 'secretsmanager:*'
+                  - s3:*
+                  - ec2:*
+                  - secretsmanager:*
                 Resource: '*'
 
   # Crear el usuario IAM
   IAMUser:
-    Type: 'AWS::IAM::User'
+    Type: AWS::IAM::User
     Properties:
-      UserName: 'app-user'
+      UserName: app-user
       Policies:
-        - PolicyName: 'UserAccessPolicy'
+        - PolicyName: UserAccessPolicy
           PolicyDocument:
             Version: '2012-10-17'
             Statement:
               - Effect: Allow
                 Action:
-                  - 'sts:AssumeRole'
-                  - 'secretsmanager:*'
+                  - sts:AssumeRole
+                  - secretsmanager:*
                 Resource: !GetAtt IAMRole.Arn
   MyUserPolicyAttachment:
-    Type: 'AWS::IAM::ManagedPolicy'
+    Type: AWS::IAM::ManagedPolicy
     Properties:
       PolicyDocument:
         Version: '2012-10-17'
         Statement:
-          - Effect: 'Allow'
+          - Effect: Allow
             Action:
-              - 'secretsmanager:GetSecretValue'
-              - 'secretsmanager:PutSecretValue'
-              - 'secretsmanager:DeleteSecret'
-              - 'secretsmanager:UpdateSecret'
-              - 'secretsmanager:TagResource'
-              - 'secretsmanager:UntagResource'
-              - 'secretsmanager:DescribeSecret'
-              - 'secretsmanager:ListSecrets'
-              - 'secretsmanager:ListSecretVersionIds'
+              - secretsmanager:GetSecretValue
+              - secretsmanager:PutSecretValue
+              - secretsmanager:DeleteSecret
+              - secretsmanager:UpdateSecret
+              - secretsmanager:TagResource
+              - secretsmanager:UntagResource
+              - secretsmanager:DescribeSecret
+              - secretsmanager:ListSecrets
+              - secretsmanager:ListSecretVersionIds
             Resource: '*'
       Users:
-        - Ref: IAMUser
-  LoadBalancer:
-    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
-    Properties:
-      Name: deployment-example-lb
-      Scheme: internet-facing
-      Type: application
-      IpAddressType: ipv4
-      SecurityGroups:
-        - !ImportValue ContainerSecurityGroupId
-      Subnets:
-        - !ImportValue publicSubnetID
-
-  LoadBalancerListener:
-    Type: AWS::ElasticLoadBalancingV2::Listener
-    Properties:
-      LoadBalancerArn: !Ref LoadBalancer
-      Protocol: HTTP
-      Port: 80
-      DefaultActions:
-        - Type: forward
-          TargetGroupArn: !Ref TargetGroup
-
-  TargetGroup:
-    Type: AWS::ElasticLoadBalancingV2::TargetGroup
-    Properties:
-      VpcId: !ImportValue VPCID
-      Protocol: HTTP
-      Port: 8080
-      TargetType: ip
-      HealthCheckProtocol: HTTP
-      HealthCheckPath: "/actuator/health"  # Asegúrate de que tu API tenga este endpoint
-      HealthCheckIntervalSeconds: 30
-      HealthCheckTimeoutSeconds: 5
-      HealthyThresholdCount: 2
-      UnhealthyThresholdCount: 2
+        - !Ref IAMUser
   # Crear las claves de acceso del usuario IAM
   AccessKeys:
-    Type: 'AWS::IAM::AccessKey'
+    Type: AWS::IAM::AccessKey
     Properties:
       UserName: !Ref IAMUser
   TaskDefinition:
@@ -128,7 +93,7 @@ Resources:
       ExecutionRoleArn: !Ref ExecutionRole
       ContainerDefinitions:
         - Name: deployment-example-container
-          Image: !Sub "{{resolve:ssm:/ecs/people/image}}"
+          Image: !Sub '{{resolve:ssm:/ecs/people/image}}'
           Environment:
             - Name: AWS_ACCESS_KEY_ID
               Value: !Ref AccessKeys
@@ -152,7 +117,7 @@ Resources:
     Properties:
       ServiceName: deployment-exmaple-service
       Cluster: !Ref Cluster
-      TaskDefinition: !Ref
+      TaskDefinition: !Ref TaskDefinition
       DesiredCount: 1
       LaunchType: FARGATE
       NetworkConfiguration:
@@ -165,7 +130,7 @@ Resources:
       LoadBalancers:
         - ContainerName: deployment-example-container
           ContainerPort: 8080
-          TargetGroupArn: !Ref TargetGroup
+          TargetGroupArn: !ImportValue TargetGroup
   ApiGateway:
     Type: AWS::ApiGateway::RestApi
     Properties:
@@ -189,11 +154,13 @@ Resources:
       Integration:
         Type: HTTP
         IntegrationHttpMethod: POST
-        Uri: !Sub "http://${LoadBalancer.DNSName}/people"
+        Uri: !Sub
+          - 'http://${LoadBalancerDNS}/api/people'
+          - LoadBalancerDNS: !ImportValue LoadBalancerDNS
         IntegrationResponses:
           - StatusCode: 200
         RequestTemplates:
-          application/json: '{"statusCode": 200}'
+          application/json: $input.body
       MethodResponses:
         - StatusCode: 200
 
@@ -203,4 +170,4 @@ Resources:
       RestApiId: !Ref ApiGateway
       StageName: prod
     DependsOn:
-      -ApiGatewayMethod
+      - ApiGatewayMethod
