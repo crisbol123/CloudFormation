@@ -137,30 +137,59 @@ Resources:
       Name: PeopleAPI
       Description: API Gateway for People service
 
-  ApiGatewayResource:
+  ApiGatewayResourcePeople:
     Type: AWS::ApiGateway::Resource
     Properties:
       ParentId: !GetAtt ApiGateway.RootResourceId
       PathPart: people
       RestApiId: !Ref ApiGateway
 
-  ApiGatewayMethod:
+  ApiGatewayResourcePersonId:
+    Type: AWS::ApiGateway::Resource
+    Properties:
+      ParentId: !Ref ApiGatewayResourcePeople
+      PathPart: "{id}"
+      RestApiId: !Ref ApiGateway
+
+  ApiGatewayMethodPost:
     Type: AWS::ApiGateway::Method
     Properties:
       AuthorizationType: NONE
       HttpMethod: POST
-      ResourceId: !Ref ApiGatewayResource
+      ResourceId: !Ref ApiGatewayResourcePeople
       RestApiId: !Ref ApiGateway
       Integration:
         Type: HTTP
         IntegrationHttpMethod: POST
         Uri: !Sub
-          - 'http://${LoadBalancerDNS}/api/people'
+          - 'http://${LoadBalancerDNS}:8080/api/people'
           - LoadBalancerDNS: !ImportValue LoadBalancerDNS
         IntegrationResponses:
           - StatusCode: 200
         RequestTemplates:
           application/json: $input.body
+      MethodResponses:
+        - StatusCode: 200
+
+  ApiGatewayMethodGet:
+    Type: AWS::ApiGateway::Method
+    Properties:
+      AuthorizationType: NONE
+      HttpMethod: GET
+      ResourceId: !Ref ApiGatewayResourcePersonId
+      RestApiId: !Ref ApiGateway
+      RequestParameters:
+        method.request.path.id: true
+      Integration:
+        Type: HTTP
+        IntegrationHttpMethod: GET
+        Uri: !Sub
+          - 'http://${LoadBalancerDNS}:8080/api/people/{id}'
+          - LoadBalancerDNS: !ImportValue LoadBalancerDNS
+        RequestParameters:
+          integration.request.path.id: "method.request.path.id"
+        IntegrationResponses:
+          - StatusCode: 200
       MethodResponses:
         - StatusCode: 200
 
@@ -170,4 +199,5 @@ Resources:
       RestApiId: !Ref ApiGateway
       StageName: prod
     DependsOn:
-      - ApiGatewayMethod
+      - ApiGatewayMethodPost
+      - ApiGatewayMethodGet

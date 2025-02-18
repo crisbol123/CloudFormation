@@ -20,8 +20,8 @@ Resources:
         - IpProtocol: tcp
           FromPort: '3306'
           ToPort: '3306'
-          CidrIp: 0.0.0.0/0  # Adjust as needed
-  #IGW
+          CidrIp: 0.0.0.0/0
+
   InternetGateway:
     Type: AWS::EC2::InternetGateway
     Properties:
@@ -33,7 +33,7 @@ Resources:
     Properties:
       InternetGatewayId: !Ref InternetGateway
       VpcId: !Ref VPC
-  # NAT Gateway para las subredes privadas
+
   NATGatewayRDS:
     Type: 'AWS::EC2::NatGateway'
     Properties:
@@ -117,7 +117,6 @@ Resources:
       RouteTableId: !Ref PublicRouteTable
       SubnetId: !Ref PublicSubnet
   
-  # NAT Gateway para las subredes privadas
   NATGatewayAz1:
     Type: 'AWS::EC2::NatGateway'
     Properties:
@@ -196,12 +195,10 @@ Resources:
       DBInstanceIdentifier: aurora-clusterInstance1
       PubliclyAccessible: true
       DBInstanceClass: db.t3.medium
-  # Custom Lambda para crear usuario y base de datos
-  # Bucket S3 para almacenar artefactos de CodeBuild
+
   S3Lambda:
     Type: AWS::S3::Bucket
 
-  # Rol de ejecución para CodeBuild
   CodeBuildServiceRole:
     Type: AWS::IAM::Role
     Properties:

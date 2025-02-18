@@ -1,0 +1,51 @@
+AWSTemplateFormatVersion: 2010-09-09
+Description: "A template to send failures of Lambda to Slack using Chatbot"
+
+Parameters:
+  AlarmEmail:
+    Description: "Email Id for the SNS topic subscription test Alarm"
+    Type: String
+    MinLength: '1'
+    MaxLength: '63'
+    Default: "felipe.bolanos@pragma.com.co"
+
+Resources:
+  AlarmTopic2:
+    Type: AWS::SNS::Topic
+    Properties:
+      Subscription:
+        - Endpoint: !Ref AlarmEmail
+          Protocol: "email"
+
+
+  IdLogMetricFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      FilterPattern: "exception"
+      LogGroupName: "deployment-example-log-group"
+      MetricTransformations:
+        - MetricName: "NombreMetricaTest"
+          MetricNamespace: "TestVpcEndPoint"
+          MetricValue: 1
+
+  LambdaErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn:
+      - IdLogMetricFilter
+    Properties:
+      AlarmDescription: "Alarma error en lambda solicitud ping a DNS"
+      Namespace: "TestVpcEndPoint"
+      MetricName: "NombreMetricaTest"
+      Statistic: Sum
+      Period: 60
+      EvaluationPeriods: "1"
+      Threshold: "1"
+      ComparisonOperator: "GreaterThanOrEqualToThreshold"
+      AlarmActions:
+        - !Ref AlarmTopic2
+      TreatMissingData: "notBreaching"
+
+Outputs:
+  SNSTopicARN:
+    Value: !Ref AlarmTopic2
+    Description: Topic ARN of newly created SNS topic
